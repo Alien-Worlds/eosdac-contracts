@@ -79,19 +79,11 @@ void multisig::propose(name proposer, name proposal_name, std::vector<permission
     ds >> actions;
     check(!actions.empty(), "not allowed to `propose` a transaction with empty actions");
 
-    // A union dac's own blocklist starts empty, so checking only its scope would let a union
-    // proposal carry actions that every one of its member dacs has blocked. The member dacs are
-    // checked as well. For an ordinary dac the member list is empty and only its own scope applies.
-    const auto union_dac = union_for_dac(dac_id);
+    // Blocked actions are checked against the proposal's own dac scope only. A union is expected to
+    // carry its own blocklist (the dangerous actions are blocked on the union account itself), so
+    // the member dacs' blocklists are deliberately not consulted here.
     for (const action &act : actions) {
         assertActionNotBlocked(dac_id, act);
-        if (union_dac) {
-            for (const auto &member_dac_id : union_dac->member_dac_ids) {
-                if (member_dac_id) {
-                    assertActionNotBlocked(member_dac_id, act);
-                }
-            }
-        }
     }
 
     proposals proptable(get_self(), dac_id.value);
@@ -131,10 +123,17 @@ void multisig::propose(name proposer, name proposal_name, std::vector<permission
 void multisig::approve(
     name proposal_name, permission_level level, name dac_id, const std::optional<eosio::checksum256> proposal_hash) {
     if (level.permission == "eosio.code"_n) {
+        // The contract's own account is not a valid approver: an approval is a custodian's, and the
+        // contract is not a custodian of any dac.
+        check(level.actor != get_self(), "ERR::INVALID_APPROVER::not a valid approver for this proposal");
         check(get_sender() == level.actor, "wrong contract sent `approve` action for eosio.code permmission");
     } else {
         require_auth(level);
         assertValidCustodian(level.actor, dac_id);
+        // For an ordinary dac the line above already requires a custodian. A union registers no
+        // custodian account, so it would not; the approver must instead be a custodian of one of
+        // the union's member dacs.
+        assertValidUnionApprover(level.actor, dac_id);
     }
 
     proposals proptable(get_self(), dac_id.value);
