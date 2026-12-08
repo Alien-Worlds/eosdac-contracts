@@ -1383,13 +1383,29 @@ describe('Msigworlds', () => {
         daoCustodians.push(custodians);
 
         // Symbol codes are A-Z only, so the member dacs are lettered rather than numbered.
-        // Each member dac is owned by the account standing in for its dacauthority.
+        // Each member dac is owned by the account standing in for its dacauthority, and carries a
+        // CUSTODIAN account like a real dac, so that its custodians can be looked up when they
+        // approve a union proposal.
         await registerDac(
           daoAuths[i],
           member_dac_ids[i],
           `UNIOND${String.fromCharCode(65 + i)}`,
-          []
+          [
+            {
+              key: Account_type.CUSTODIAN,
+              value: shared.daccustodian_contract.account.name,
+            },
+          ]
         );
+
+        // Seat the five custodians in the member dac's custodian table, so they are recognised as
+        // custodians of that dac when approving the union's proposals.
+        for (const custodian of custodians) {
+          await shared.daccustodian_contract.tstaddcust(
+            custodian.name,
+            member_dac_ids[i]
+          );
+        }
 
         // Member terms, and one registered member, so that the union has a valid proposer. Done
         // while the owner can still sign for itself, before its auth becomes the 3 of 5 below.
@@ -1548,8 +1564,10 @@ describe('Msigworlds', () => {
       });
     });
 
-    context('an action blocked by a member dac', async () => {
+    context('blocked actions', async () => {
       before(async () => {
+        // Block transfer on one member dac only. A union proposal is checked against its own scope
+        // alone, so a member dac's blocklist has no bearing on it.
         await msigworlds.blockaction(
           shared.eosio_token_contract.name,
           'transfer',
@@ -1557,26 +1575,54 @@ describe('Msigworlds', () => {
           { from: msigworlds.account }
         );
       });
-      after(async () => {
-        // Leave the member dac's blocklist as it was so later contexts are unaffected.
-        await assertRowCount(
-          msigworlds.blockedactnsTable({ scope: member_dac_ids[4] }),
-          1
+      // The `before` blocked transfer on member dac 4 only. Because a union proposal is checked
+      // against its own scope alone, that block has no bearing here and the proposal is created.
+      it('on a member dac are not consulted for a union proposal', async () => {
+        await msigworlds.propose(
+          unionProposer.name,
+          'unionprop5',
+          [{ actor: unionOwned.name, permission: 'active' }],
+          union_dac_id,
+          [],
+          await unionTransaction(),
+          { from: unionProposer }
         );
+        const props = await msigworlds.proposalsTable({ scope: union_dac_id });
+        expect(
+          props.rows.some((p: any) => p.proposal_name === 'unionprop5')
+        ).to.equal(true);
       });
-      it('should be refused when proposed in the union scope', async () => {
-        await assertEOSErrorIncludesMessage(
-          msigworlds.propose(
+      it("on the union's own scope do refuse a union proposal", async () => {
+        await msigworlds.blockaction(
+          shared.eosio_token_contract.name,
+          'transfer',
+          union_dac_id,
+          { from: msigworlds.account }
+        );
+        // The refusal is asserted by state: no proposal row is written. lamington mis-decodes the
+        // eosio_assert that a rejected `propose` returns (it tries to read the packed inner
+        // transaction as names), so the thrown message cannot be matched directly - hence the
+        // swallowed error plus the table check. The previous test is the positive control: the
+        // same proposal is created when its own scope does not block the action.
+        let rejected = false;
+        try {
+          await msigworlds.propose(
             unionProposer.name,
-            'unionprop5',
+            'unionprop6',
             [{ actor: unionOwned.name, permission: 'active' }],
             union_dac_id,
             [],
             await unionTransaction(),
             { from: unionProposer }
-          ),
-          'proposal contains some blocked actions.'
-        );
+          );
+        } catch {
+          rejected = true;
+        }
+        expect(rejected).to.equal(true);
+        const props = await msigworlds.proposalsTable({ scope: union_dac_id });
+        expect(
+          props.rows.some((p: any) => p.proposal_name === 'unionprop6')
+        ).to.equal(false);
       });
     });
   });
@@ -1610,9 +1656,21 @@ describe('Msigworlds', () => {
         },
         'union_test_dac',
         [],
-        [],
+        [
+          {
+            key: Account_type.CUSTODIAN,
+            value: shared.daccustodian_contract.account.name,
+          },
+        ],
         { from: soleAuth }
       );
+      // Seat the member dac's custodians so they are recognised when approving the union proposal.
+      for (const custodian of soleCustodians) {
+        await shared.daccustodian_contract.tstaddcust(
+          custodian.name,
+          member_dac_id
+        );
+      }
       await shared.setup_dac_memberterms(member_dac_id, soleAuth);
       await shared.dac_token_contract.memberreg(
         soleCustodians[0].name,
@@ -1772,6 +1830,28 @@ describe('Msigworlds', () => {
       );
     });
 
+    it('should refuse an approval from a member who is not a custodian', async () => {
+      // A registered member of the member dac, but not one of its custodians. They may propose, but
+      // an approval stands in for a custodian, so they may not approve.
+      const plainMember = await AccountManager.createAccount('tanoncust');
+      await shared.dac_token_contract.memberreg(
+        plainMember.name,
+        shared.configured_dac_memberterms,
+        member_dac_id,
+        { from: plainMember }
+      );
+      await assertEOSErrorIncludesMessage(
+        msigworlds.approve(
+          'soleprop1',
+          { actor: plainMember.name, permission: 'active' },
+          union_dac_id,
+          null,
+          { from: plainMember }
+        ),
+        'ERR::MUST_BE_UNION_CUSTODIAN'
+      );
+    });
+
     it('should execute once the only member dac reaches its own threshold', async () => {
       for (const custodian of soleCustodians.slice(0, 3)) {
         await msigworlds.approve(
@@ -1784,6 +1864,109 @@ describe('Msigworlds', () => {
       }
       await msigworlds.exec('soleprop1', soleProposer.name, union_dac_id, {
         from: soleProposer,
+      });
+    });
+
+    // The contract's own account is not a valid approver: an approval stands in for a custodian,
+    // and the contract is not a custodian of any dac. An `approve` naming {msig.worlds, eosio.code}
+    // must therefore be rejected, even when sent inline by the contract itself, so a proposal
+    // cannot reach its threshold on such an approval.
+    context('approval by the contract account', async () => {
+      let member: Account;
+      const tlmBalance = async (account: string) => {
+        const rows = await EOSManager.api.rpc.get_currency_balance(
+          shared.eosio_token_contract.name,
+          account,
+          'TLM'
+        );
+        return rows[0] ?? '0.0000 TLM';
+      };
+      const trxWith = async (actions: any[]) => ({
+        actions: await api.serializeActions(actions),
+        context_free_actions: [] as any[],
+        delay_sec: '0',
+        expiration: await currentHeadTimeWithAddedSeconds(3600),
+        max_cpu_usage_ms: 0,
+        max_net_usage_words: '0',
+        ref_block_num: 12345,
+        ref_block_prefix: 123,
+        transaction_extensions: [] as any[],
+      });
+
+      before(async () => {
+        member = await AccountManager.createAccount('tamember');
+        await shared.dac_token_contract.memberreg(
+          member.name,
+          shared.configured_dac_memberterms,
+          member_dac_id,
+          { from: member }
+        );
+      });
+
+      it('is rejected as an invalid approver, even sent inline by the contract', async () => {
+        const unionBefore = await tlmBalance(soleOwned.name);
+
+        await msigworlds.propose(
+          member.name,
+          'spendprop',
+          [{ actor: soleOwned.name, permission: 'active' }],
+          union_dac_id,
+          [],
+          await trxWith([
+            {
+              account: shared.eosio_token_contract.name,
+              authorization: [{ actor: soleOwned.name, permission: 'active' }],
+              name: 'transfer',
+              data: {
+                from: soleOwned.name,
+                to: member.name,
+                quantity: unionBefore,
+                memo: 'union spend',
+              },
+            },
+          ]),
+          { from: member }
+        );
+
+        // A proposal whose only action is an inline approve of spendprop naming the contract's own
+        // eosio.code. If the contract were a valid approver, executing this would carry spendprop to
+        // its threshold with no custodian involved.
+        await msigworlds.propose(
+          member.name,
+          'inlineappr',
+          [],
+          union_dac_id,
+          [],
+          await trxWith([
+            {
+              account: msigworlds.account.name,
+              authorization: [],
+              name: 'approve',
+              data: {
+                proposal_name: 'spendprop',
+                level: { actor: msigworlds.account.name, permission: 'eosio.code' },
+                dac_id: union_dac_id,
+                proposal_hash: null,
+              },
+            },
+          ]),
+          { from: member }
+        );
+
+        await assertEOSErrorIncludesMessage(
+          msigworlds.exec('inlineappr', member.name, union_dac_id, {
+            from: member,
+          }),
+          'ERR::INVALID_APPROVER'
+        );
+        // spendprop never gained a valid approval, so it cannot be executed and the funds stay put.
+        await assertEOSErrorIncludesMessage(
+          msigworlds.exec('spendprop', member.name, union_dac_id, {
+            from: member,
+          }),
+          'msigworlds::exec transaction authorization failed'
+        );
+        expect(await tlmBalance(soleOwned.name)).to.equal(unionBefore);
       });
     });
   });

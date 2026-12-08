@@ -350,6 +350,44 @@ class [[eosio::contract("msigworlds")]] multisig : public eosio::contract {
         check(iter == blacklist_idx.end(), "proposal contains some blocked actions.");
     }
 
+    /**
+     * The non-throwing form of the custodian test, so that a union approver can be accepted when
+     * they are a custodian of *any* member dac. A member dac missing from the directory, or without
+     * a custodian account, simply makes this one member not count rather than throwing.
+     */
+    bool isCustodianOf(const name account, const name dac_id) {
+        const auto dactable = eosdac::dacdir::dac_table{DACDIRECTORY_CONTRACT, DACDIRECTORY_CONTRACT.value};
+        const auto dac      = dactable.find(dac_id.value);
+        if (dac == dactable.end()) {
+            return false;
+        }
+        const auto custodian_contract = dac->account_for_type_maybe(eosdac::dacdir::CUSTODIAN);
+        if (!custodian_contract) {
+            return false;
+        }
+        const auto custodians = eosdac::custodians_table{*custodian_contract, dac_id.value};
+        return custodians.find(account.value) != custodians.end();
+    }
+
+    /**
+     * A union registers no custodian account of its own, so assertValidCustodian is a no-op for it
+     * and `approve` would otherwise accept any authorised account. An approval stands in for a
+     * custodian, so a union approver must be a custodian of one of the union's member dacs - the
+     * custodian counterpart of the membership test `propose` applies to a union proposer.
+     */
+    void assertValidUnionApprover(const name approver, const name dac_id) {
+        const auto union_dac = union_for_dac(dac_id);
+        if (!union_dac) {
+            return;
+        }
+        for (const auto &member_dac_id : union_dac->member_dac_ids) {
+            if (member_dac_id && isCustodianOf(approver, member_dac_id)) {
+                return;
+            }
+        }
+        check(false, "ERR::MUST_BE_UNION_CUSTODIAN::%s is not a custodian of any member dac of %s.", approver, dac_id);
+    }
+
     void assertValidCustodian(const name proposer, const name dac_id) {
         const auto dac                = eosdac::dacdir::dac_for_id(dac_id);
         const auto custodian_contract = dac.account_for_type_maybe(eosdac::dacdir::CUSTODIAN);
