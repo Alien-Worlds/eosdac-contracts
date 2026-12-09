@@ -371,21 +371,21 @@ class [[eosio::contract("msigworlds")]] multisig : public eosio::contract {
 
     /**
      * A union registers no custodian account of its own, so assertValidCustodian is a no-op for it
-     * and `approve` would otherwise accept any authorised account. An approval stands in for a
-     * custodian, so a union approver must be a custodian of one of the union's member dacs - the
-     * custodian counterpart of the membership test `propose` applies to a union proposer.
+     * and `propose` and `approve` would otherwise accept any member or any authorised account. As
+     * for an ordinary dac, only custodians may propose or approve, so for a union the account must
+     * be a custodian of one of the union's member dacs. A no-op for an ordinary dac.
      */
-    void assertValidUnionApprover(const name approver, const name dac_id) {
+    void assertValidUnionCustodian(const name account, const name dac_id) {
         const auto union_dac = union_for_dac(dac_id);
         if (!union_dac) {
             return;
         }
         for (const auto &member_dac_id : union_dac->member_dac_ids) {
-            if (member_dac_id && isCustodianOf(approver, member_dac_id)) {
+            if (member_dac_id && isCustodianOf(account, member_dac_id)) {
                 return;
             }
         }
-        check(false, "ERR::MUST_BE_UNION_CUSTODIAN::%s is not a custodian of any member dac of %s.", approver, dac_id);
+        check(false, "ERR::MUST_BE_UNION_CUSTODIAN::%s is not a custodian of any member dac of %s.", account, dac_id);
     }
 
     void assertValidCustodian(const name proposer, const name dac_id) {

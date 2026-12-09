@@ -26,17 +26,21 @@ reversible (section 9) if this intermediate state needs unwinding.
 
 ### Contract changes made in review of PR 178 (affect the steps below)
 
-Three contract changes landed after the first draft of this runbook. They alter what the steps
+Four contract changes landed after the first draft of this runbook. They alter what the steps
 guarantee:
 
 - **`msigworlds` rejects its own `eosio.code` as an approver** (`ERR::INVALID_APPROVER`). A proposal
   can no longer dispatch an inline `approve` as `msig.worlds@eosio.code` to authorise another
   proposal with no custodian. Narrows, but does not remove, the reason to use `@high` in step 1 —
   see that step.
-- **A union approver must be a custodian of one of the union's member dacs** (`assertValidUnionApprover`,
-  `ERR::MUST_BE_UNION_CUSTODIAN`). Previously any account could record an approval on a union
-  proposal. The missing `CUSTODIAN` account in step 4 is still required, but it no longer means
-  "anyone may approve".
+- **A union proposer and approver must be a custodian of one of the union's member dacs**
+  (`assertValidUnionCustodian`, `ERR::MUST_BE_UNION_CUSTODIAN`), the same rule as an ordinary dac,
+  where only custodians may propose or approve. Previously any account could record an approval on
+  a union proposal, and any registered member of a member dac could propose. The missing
+  `CUSTODIAN` account in step 4 is still required, but it no longer means "anyone may approve".
+- **A union proposal accepts no `eosio.code` approval at all** (`ERR::INVALID_UNION_APPROVER`). No
+  contract, `ref.worlds` and `prop.worlds` included, can record an approval on a union proposal.
+  The `@high` choice in step 1 is still required.
 - **Blocked actions are checked against the proposal's own scope only** — member dacs' blocklists
   are **no longer consulted** for a union proposal. This makes step 3 scope 1 (blocking on
   `synthar` itself) the *sole* protection, not a redundant one, and removes the automatic coverage
@@ -100,9 +104,9 @@ the permission tree. 4-of-6-of-(3-of-5) is therefore a permission, not code.
 What the contract change adds is narrower: it teaches `msigworlds` which dacs a union's approvers
 actually belong to, so that
 
-- a union proposer is accepted if they are a registered member of **any** member dac, and a union
-  approver is accepted only if they are a **custodian** of a member dac (a union has no member
-  register or custodian table of its own), and
+- a union proposer must be a registered member of a member dac, and both proposers and approvers
+  must be a **custodian** of a member dac (a union has no member register or custodian table of its
+  own), and
 - an `invalidate` call made by a custodian in their **own** dac's scope also discounts their
   approvals on the union's proposals.
 
@@ -282,7 +286,7 @@ Verify the deployed binary really contains the change rather than trusting the b
 toolchain has been observed serving a stale wasm after header-only edits:
 
 ```bash
-strings artifacts/compiled_contracts/msigworlds/msigworlds.wasm | grep MUST_BE_UNION_MEMBER
+strings artifacts/compiled_contracts/msigworlds/msigworlds.wasm | grep INVALID_UNION_APPROVER
 ```
 
 `UNION_DACS` must read exactly:
@@ -439,10 +443,11 @@ always a devteam msig.
 - **The directory entry must have no `CUSTODIAN` account.** Its absence is load-bearing:
   `assertValidCustodian` is guarded by `if (custodian_contract)`, so leaving it out is what stops
   the contract demanding a `synthar` custodian (there is none). Adding it later would break the
-  union. Note this no longer means *anyone* may approve: the review change adds
-  `assertValidUnionApprover`, which requires a `synthar` approver to be a custodian of one of the
-  six member dacs (`ERR::MUST_BE_UNION_CUSTODIAN`). So the absence of `CUSTODIAN` plus that positive
-  gate is what lets the member DAOs' custodians — and only them — approve `synthar`-scoped proposals.
+  union. Note this no longer means *anyone* may propose or approve: the review change adds
+  `assertValidUnionCustodian`, which requires a `synthar` proposer or approver to be a custodian of
+  one of the six member dacs (`ERR::MUST_BE_UNION_CUSTODIAN`). So the absence of `CUSTODIAN` plus
+  that positive gate is what lets the member DAOs' custodians — and only them — propose and approve
+  `synthar`-scoped proposals.
 - On mainnet `regdac` requires `index.worlds` auth (the `require_auth(owner)` branch is `IS_DEV`
   only).
 - The symbol is required by the table but is not otherwise used by the union: `synthar` has no
@@ -471,13 +476,14 @@ Run these in order; each should give the stated result before moving on.
    ```
    Expect `active` threshold 4, the six `*.unn.dac@high` at weight 1, `msig.worlds@active` at 4.
 
-3. **A member of a member dac can propose.** The proposer must be a registered member of one of the
-   six member dacs — union membership is membership of any member dac. A proposer who is a member of
-   none gets `ERR::MUST_BE_UNION_MEMBER`.
+3. **Only a member-dac custodian can propose.** The proposer must be a registered member of one of
+   the six member dacs and a custodian of one of them, as for an ordinary dac. A proposer who is a
+   member of none gets `ERR::MUST_BE_UNION_MEMBER`; a member who is not a custodian is refused with
+   `ERR::MUST_BE_UNION_CUSTODIAN`.
 
 4. **Only a member-dac custodian can approve.** An `approve` from an account that is not a custodian
-   of any of the six member dacs gets `ERR::MUST_BE_UNION_CUSTODIAN`. (Approving is stricter than
-   proposing: a plain member may propose but not approve.)
+   of any of the six member dacs gets `ERR::MUST_BE_UNION_CUSTODIAN`, and an `eosio.code` approval
+   from any contract gets `ERR::INVALID_UNION_APPROVER`.
 
 5. **Threshold behaves.** With three member DAOs fully approved:
    ```bash
@@ -513,7 +519,7 @@ ones come last. Taken in order, the union is not live until the final step.
   planet-based 4 of 6 immediately, which is what pre-flight check 1 is for.
 - **Step 2** (the contract) can be reverted by redeploying the previous wasm. Doing so after
   step 4 leaves the union registered but drops the union logic — the cross-dac `invalidate`
-  coverage, the member-based proposer check, and the member-custodian approver gate — the state this
+  coverage and the member-custodian proposer and approver gate — the state this
   work exists to fix, and makes `synthar`-scoped proposes fail in `assertValidMember`. Revert step 4
   as well, or not at all.
 - **Step 3** (the blocks) **cannot be rolled back.** There is no `unblockaction`; undoing a block
@@ -560,8 +566,9 @@ that `testadacdacc@high` is built from. The approvers therefore **rotate** — r
 `custodians1` immediately before a test run rather than hardcoding the five names, and expect
 `dao.worlds` to rebuild `testadacdacc@high` at a period boundary.
 
-`testa` also has 10 registered members in `token.worlds`, so a valid union proposer already
-exists; the proposer must be one of them or the propose fails with `ERR::MUST_BE_UNION_MEMBER`.
+`testa` also has 10 registered members in `token.worlds`. The proposer must be one of them or the
+propose fails with `ERR::MUST_BE_UNION_MEMBER`, and must also be one of the five current custodians
+or it fails with `ERR::MUST_BE_UNION_CUSTODIAN`.
 
 ### Setup
 
@@ -602,13 +609,12 @@ exists; the proposer must be one of them or the propose fails with `ERR::MUST_BE
 
 ### What to exercise
 
-1. **Proposer accepted via member dac.** Propose in scope `testaunn` from one of `testa`'s
-   registered members. Should succeed — this is the union membership rule.
+1. **Proposer accepted via member dac.** Propose in scope `testaunn` from one of `testa`'s current
+   custodians. Should succeed — this is the union proposer rule.
 2. **Proposer rejected.** Propose from an account registered in no member dac. Expect
    `ERR::MUST_BE_UNION_MEMBER`.
-3. **Approver rejected.** Have a registered `testa` member who is **not** one of its custodians try
-   to `approve`. Expect `ERR::MUST_BE_UNION_CUSTODIAN`. (This confirms the review change: a plain
-   member may propose but not approve.)
+3. **Non-custodian rejected.** Have a registered `testa` member who is **not** one of its
+   custodians try to `propose`, then to `approve`. Expect `ERR::MUST_BE_UNION_CUSTODIAN` for both.
 4. **Threshold.** Approve from two of the five current custodians (read `custodians1` first) —
    `CheckUnionAuth.ts -d testaunn` should say Unapproved. Add the third — Approved.
 5. **`exec` reaches dispatch.** Execute a trivial transfer from `landboosting`. This is the step
