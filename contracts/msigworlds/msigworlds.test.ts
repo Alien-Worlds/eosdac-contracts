@@ -1449,9 +1449,10 @@ describe('Msigworlds', () => {
     });
 
     context('propose for the union', async () => {
-      // The union has no token and therefore no member register of its own, so a proposer
-      // qualifies by being a registered member of one of the member dacs.
-      it('should succeed from a member of a member dac', async () => {
+      // The union has no token and therefore no member register or custodians of its own, so a
+      // proposer qualifies by being a registered member and a custodian of the member dacs, the
+      // same bar as proposing for an ordinary dac.
+      it('should succeed from a custodian of a member dac', async () => {
         await msigworlds.propose(
           unionProposer.name,
           'unionprop1',
@@ -1475,6 +1476,37 @@ describe('Msigworlds', () => {
           ),
           'ERR::MUST_BE_UNION_MEMBER'
         );
+      });
+      it('should refuse a proposer that is a member but not a custodian of a member dac', async () => {
+        const plainMember = await AccountManager.createAccount('udnoncust');
+        await shared.dac_token_contract.memberreg(
+          plainMember.name,
+          shared.configured_dac_memberterms,
+          member_dac_ids[0],
+          { from: plainMember }
+        );
+        // Asserted by state: a rejected union propose surfaces as a mis-decoded eosjs name error
+        // rather than the contract's message. The first test in this context is the positive
+        // control for the same transaction.
+        let rejected = false;
+        try {
+          await msigworlds.propose(
+            plainMember.name,
+            'unionprop7',
+            [{ actor: unionOwned.name, permission: 'active' }],
+            union_dac_id,
+            [],
+            await unionTransaction(),
+            { from: plainMember }
+          );
+        } catch {
+          rejected = true;
+        }
+        expect(rejected).to.equal(true);
+        const props = await msigworlds.proposalsTable({ scope: union_dac_id });
+        expect(
+          props.rows.some((p: any) => p.proposal_name === 'unionprop7')
+        ).to.equal(false);
       });
     });
 
@@ -1755,7 +1787,7 @@ describe('Msigworlds', () => {
       );
     });
 
-    it('should accept a proposer who is a member of its only member dac', async () => {
+    it('should accept a proposer who is a custodian of its only member dac', async () => {
       await msigworlds.propose(
         soleProposer.name,
         'soleprop1',
@@ -1830,9 +1862,63 @@ describe('Msigworlds', () => {
       );
     });
 
+    it('should refuse a proposer who is a member but not a custodian', async () => {
+      const plainMember = await AccountManager.createAccount('tanoncustp');
+      await shared.dac_token_contract.memberreg(
+        plainMember.name,
+        shared.configured_dac_memberterms,
+        member_dac_id,
+        { from: plainMember }
+      );
+      // Asserted by state, as for the multi member union: the refusal's message is mis-decoded.
+      let rejected = false;
+      try {
+        await msigworlds.propose(
+          plainMember.name,
+          'soleprop3',
+          [{ actor: soleOwned.name, permission: 'active' }],
+          union_dac_id,
+          [],
+          {
+            actions: await api.serializeActions([
+              {
+                account: shared.eosio_token_contract.name,
+                authorization: [
+                  { actor: soleOwned.name, permission: 'active' },
+                ],
+                name: 'transfer',
+                data: {
+                  from: soleOwned.name,
+                  to: owner2.name,
+                  quantity: '1.0000 TLM',
+                  memo: 'sole union spend',
+                },
+              },
+            ]),
+            context_free_actions: [] as any[],
+            delay_sec: '0',
+            expiration: await currentHeadTimeWithAddedSeconds(3600),
+            max_cpu_usage_ms: 0,
+            max_net_usage_words: '0',
+            ref_block_num: 12345,
+            ref_block_prefix: 123,
+            transaction_extensions: [] as any[],
+          },
+          { from: plainMember }
+        );
+      } catch {
+        rejected = true;
+      }
+      expect(rejected).to.equal(true);
+      const props = await msigworlds.proposalsTable({ scope: union_dac_id });
+      expect(
+        props.rows.some((p: any) => p.proposal_name === 'soleprop3')
+      ).to.equal(false);
+    });
+
     it('should refuse an approval from a member who is not a custodian', async () => {
-      // A registered member of the member dac, but not one of its custodians. They may propose, but
-      // an approval stands in for a custodian, so they may not approve.
+      // A registered member of the member dac, but not one of its custodians. An approval stands
+      // in for a custodian, so they may not approve.
       const plainMember = await AccountManager.createAccount('tanoncust');
       await shared.dac_token_contract.memberreg(
         plainMember.name,
@@ -1849,6 +1935,21 @@ describe('Msigworlds', () => {
           { from: plainMember }
         ),
         'ERR::MUST_BE_UNION_CUSTODIAN'
+      );
+    });
+
+    // A contract can approve an ordinary dac's proposal as its own eosio.code, but never a union's:
+    // a union's approvals come only from custodians of its member dacs.
+    it('should refuse an eosio.code approval', async () => {
+      await assertEOSErrorIncludesMessage(
+        msigworlds.approve(
+          'soleprop1',
+          { actor: owner3.name, permission: 'eosio.code' },
+          union_dac_id,
+          null,
+          { from: owner3 }
+        ),
+        'ERR::INVALID_UNION_APPROVER'
       );
     });
 
@@ -1894,13 +1995,8 @@ describe('Msigworlds', () => {
       });
 
       before(async () => {
-        member = await AccountManager.createAccount('tamember');
-        await shared.dac_token_contract.memberreg(
-          member.name,
-          shared.configured_dac_memberterms,
-          member_dac_id,
-          { from: member }
-        );
+        // Proposing for a union needs a custodian of a member dac.
+        member = soleProposer;
       });
 
       it('is rejected as an invalid approver, even sent inline by the contract', async () => {
