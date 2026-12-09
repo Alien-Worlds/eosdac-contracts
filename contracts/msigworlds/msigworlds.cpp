@@ -83,10 +83,12 @@ void multisig::propose(name proposer, name proposal_name, std::vector<permission
     ds >> actions;
     check(!actions.empty(), "not allowed to `propose` a transaction with empty actions");
 
-    // Blocked actions are checked against the proposal's own dac scope only. A union is expected to
-    // carry its own blocklist (the dangerous actions are blocked on the union account itself), so
-    // the member dacs' blocklists are deliberately not consulted here.
+    // Every action must act as this dac's own account, so the dac's own blocklist is the right and
+    // only one to check. For a union that means the union's own scope: its member dacs' blocklists
+    // are deliberately not consulted, and a member dac's account cannot be acted as from here.
+    const auto owned = dacOwnedAccount(dac_id);
     for (const action &act : actions) {
+        assertActionAuthorizedByDac(owned, act);
         assertActionNotBlocked(dac_id, act);
     }
 
@@ -299,6 +301,13 @@ void multisig::exec(name proposal_name, name executer, name dac_id) {
     ds >> context_free_actions;
     check(context_free_actions.empty(), "not allowed to `exec` a transaction with context-free actions");
     ds >> actions;
+
+    // Checked again here, not only at propose: a proposal written before this rule existed, or
+    // before the dac re-registered its MSIGOWNED account, must not execute as some other account.
+    const auto owned = dacOwnedAccount(dac_id);
+    for (const auto &act : actions) {
+        assertActionAuthorizedByDac(owned, act);
+    }
 
     auto table_op = [](auto &&, auto &&) {};
 
