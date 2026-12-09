@@ -342,6 +342,32 @@ class [[eosio::contract("msigworlds")]] multisig : public eosio::contract {
         return (--member_terms.end())->version == regmem->agreedterms;
     }
 
+    /**
+     * The account a dac's proposals act as: its MSIGOWNED account in the directory. A dac without
+     * one cannot use msigworlds, since there is nothing its proposals may be authorised by.
+     */
+    name dacOwnedAccount(const name dac_id) {
+        const auto owned =
+            eosdac::dacdir::dac_for_id(dac_id).account_for_type_maybe(eosdac::dacdir::MSIGOWNED);
+        check(owned.has_value(), "ERR::NO_MSIGOWNED_ACCOUNT::%s has no MSIGOWNED account registered.", dac_id);
+        return *owned;
+    }
+
+    /**
+     * A proposal filed under a dac may only act as that dac's own account. Each proposal is checked
+     * against the blocklist of the dac it is filed under, which is only sound if it can act for
+     * that dac and no other. Without this, custodians of a union member could file under the union
+     * with actions authorised as their own dac's account, and so escape their own dac's blocked
+     * actions; more generally any proposal could act as any account its approvals happen to
+     * satisfy. An action with no authorization carries no authority and is let through.
+     */
+    void assertActionAuthorizedByDac(const name owned, const eosio::action &act) {
+        for (const auto &auth : act.authorization) {
+            check(auth.actor == owned, "ERR::INVALID_AUTHORIZER::%s may not authorise an action for a dac owned by %s.",
+                auth.actor, owned);
+        }
+    }
+
     void assertActionNotBlocked(const name dac_id, const eosio::action &act) {
         blocked_actions action_blacklist(get_self(), dac_id.value);
         auto            blacklist_idx = action_blacklist.get_index<"contractns"_n>();

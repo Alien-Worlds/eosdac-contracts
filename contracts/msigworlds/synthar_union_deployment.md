@@ -56,7 +56,7 @@ of this runbook, so it can be deployed on its own.
   `@active`, which is the safer of the two.
 - [ ] Setup 1 — contract deployed (step 2).
 - [ ] Setup 3 — `testaunn` registered. Not in `index.worlds`; its blocklist is empty.
-- [ ] Exercises 1–6. Need step 2 and setup 3.
+- [ ] Exercises 1–6 and 8. Need step 2 and setup 3.
 
 ### Verification (section 8)
 
@@ -79,7 +79,7 @@ period.
 
 ### Contract changes made in review of PR 178 (affect the steps below)
 
-Four contract changes landed after the first draft of this runbook. They alter what the steps
+Five contract changes landed after the first draft of this runbook. They alter what the steps
 guarantee:
 
 - **`msigworlds` rejects its own `eosio.code` as an approver** (`ERR::INVALID_APPROVER`). A proposal
@@ -93,11 +93,22 @@ guarantee:
   `CUSTODIAN` account in step 4 is still required, but it no longer means "anyone may approve".
 - **A union proposal accepts no `eosio.code` approval at all** (`ERR::INVALID_UNION_APPROVER`). No
   contract, `ref.worlds` and `prop.worlds` included, can record an approval on a union proposal.
-  The `@high` choice in step 1 is still required.
+  Keep the `@high` choice in step 1 regardless, and never rebuild `synthar.dac@active` over the
+  members' `@active`.
 - **Blocked actions are checked against the proposal's own scope only** — member dacs' blocklists
   are **no longer consulted** for a union proposal. This makes step 3 scope 1 (blocking on
   `synthar` itself) the *sole* protection, not a redundant one, and removes the automatic coverage
   that blocking the six member DAOs used to give `synthar`. Rewritten in step 3.
+- **Every DAO's proposals may only act as that DAO's `MSIGOWNED` account**
+  (`ERR::INVALID_AUTHORIZER`, checked at both `propose` and `exec`; a DAO with no `MSIGOWNED`
+  registered gets `ERR::NO_MSIGOWNED_ACCOUNT`). This applies to every DAO on `msig.worlds`, not
+  only the union. It ties each proposal to its own
+  DAO's blocklist. Before adopting it the retained `proposals` of all 15 DAOs (5,857 on
+  2026-12-09) were surveyed: 24 actions authorised as some other account, none ever executed (all
+  cancelled or long-expired pending — including `veles` proposals acting as `ner.unn.dac`,
+  `kav.unn.dac` and `vel.unn.dac`). The `exec` check also stops any such pre-upgrade proposal from
+  executing, and stops a proposal executing as an account the DAO has since re-registered away from.
+  A DAO that later needs proposals to act as a second account needs a contract upgrade.
 
 ## Tooling
 
@@ -387,6 +398,11 @@ actions against the proposal's own scope only — it does not consult the member
 so blocking `updateauth`/`linkauth`/`votecust` on `synthar` itself is what stops them, and nothing
 else does. This is load-bearing, not redundant: skip it, or populate it incompletely, and a union
 proposal can carry those actions.
+
+The converse is handled by the contract, not by this step: a `synthar` proposal can only act as
+`synthar.dac` (`ERR::INVALID_AUTHORIZER`), so it cannot be used to act as a member DAO's account
+and slip past that DAO's own blocklist. Each DAO's blocklist therefore governs exactly the
+proposals that act as that DAO.
 
 Two things that size this correctly. `federation@devteam` holds `synthar.dac@owner` and can
 rewrite the permission regardless, so this is not the last line of defence. And `blockaction` only
@@ -681,9 +697,11 @@ or it fails with `ERR::MUST_BE_UNION_CUSTODIAN`.
    some blocked actions.` Blocking on the member scope (`-d testa`) instead has **no effect** on a
    `testaunn` proposal — the contract checks the union's own scope only, so that would not test
    anything. Note this is **irreversible** — pick an action the union genuinely should never carry,
-   or skip it on chain and rely on the automated test, which covers the same path. (lamington
-   surfaces this refusal as a spurious eosjs name error rather than the clean assert message; the
-   automated test asserts it by checking no proposal row is written.)
+   or skip it on chain and rely on the automated test, which covers the same path.
+8. **Authoriser rule.** Propose in scope `testaunn` a transfer authorised as `testadacdacc@high`
+   (the member DAO's account) rather than `landboosting`. Expect `ERR::INVALID_AUTHORIZER`. This is what stops a union proposal
+   acting as a member DAO to get past that DAO's blocklist. Nothing is written, so it is safe to
+   run on chain.
 
 ### Afterwards
 

@@ -25,6 +25,7 @@ let owner1: Account;
 let owner2: Account;
 let owner3: Account;
 let msigowned: Account;
+let dacOwner: Account;
 
 let modDate: Date;
 
@@ -57,6 +58,15 @@ describe('Msigworlds', () => {
     );
 
     await shared.initDac(dac_id, '4,MSIGDAC', '1000000.0000 MSIGDAC');
+    // initDac replaces shared.auth_account on every call, so keep the one that owns this dac.
+    dacOwner = shared.auth_account;
+    // A dac's proposals may only act as its MSIGOWNED account.
+    await shared.dacdirectory_contract.regaccount(
+      dac_id,
+      msigowned.name,
+      Account_type.MSIGOWNED,
+      { from: dacOwner }
+    );
     await shared.getRegMembers(dac_id, '1000.0000 MSIGDAC');
   });
   context('block actions', async () => {
@@ -202,12 +212,11 @@ describe('Msigworlds', () => {
                     {
                       account: shared.eosio_token_contract.name,
                       authorization: [
-                        { actor: owner1.name, permission: 'active' },
-                        { actor: owner2.name, permission: 'active' },
+                        { actor: msigowned.name, permission: 'active' },
                       ],
                       name: 'transfer',
                       data: {
-                        from: owner1.name,
+                        from: msigowned.name,
                         to: owner2.name,
                         quantity: '10.0000 TLM',
                         memo: 'testing',
@@ -218,12 +227,11 @@ describe('Msigworlds', () => {
                     {
                       account: shared.eosio_token_contract.name,
                       authorization: [
-                        { actor: owner1.name, permission: 'active' },
-                        { actor: owner2.name, permission: 'active' },
+                        { actor: msigowned.name, permission: 'active' },
                       ],
                       name: 'transfer',
                       data: {
-                        from: owner1.name,
+                        from: msigowned.name,
                         to: owner2.name,
                         quantity: '10.0000 TLM',
                         memo: 'testing',
@@ -261,12 +269,11 @@ describe('Msigworlds', () => {
                     {
                       account: shared.eosio_token_contract.name,
                       authorization: [
-                        { actor: owner1.name, permission: 'active' },
-                        { actor: owner2.name, permission: 'active' },
+                        { actor: msigowned.name, permission: 'active' },
                       ],
                       name: 'transfer',
                       data: {
-                        from: owner1.name,
+                        from: msigowned.name,
                         to: owner2.name,
                         quantity: '10.0000 TLM',
                         memo: 'testing',
@@ -275,8 +282,7 @@ describe('Msigworlds', () => {
                     {
                       account: shared.eosio_token_contract.name,
                       authorization: [
-                        { actor: owner1.name, permission: 'active' },
-                        { actor: owner2.name, permission: 'active' },
+                        { actor: msigowned.name, permission: 'active' },
                       ],
                       name: 'close',
                       data: {
@@ -319,12 +325,11 @@ describe('Msigworlds', () => {
                       {
                         account: shared.eosio_token_contract.name,
                         authorization: [
-                          { actor: owner1.name, permission: 'active' },
-                          { actor: owner2.name, permission: 'active' },
+                          { actor: msigowned.name, permission: 'active' },
                         ],
                         name: 'transfer',
                         data: {
-                          from: owner1.name,
+                          from: msigowned.name,
                           to: owner2.name,
                           quantity: '10.0000 TLM',
                           memo: 'testing',
@@ -369,12 +374,11 @@ describe('Msigworlds', () => {
                   {
                     account: shared.eosio_token_contract.name,
                     authorization: [
-                      { actor: owner1.name, permission: 'active' },
-                      { actor: owner2.name, permission: 'active' },
+                      { actor: msigowned.name, permission: 'active' },
                     ],
                     name: 'transfer',
                     data: {
-                      from: owner1.name,
+                      from: msigowned.name,
                       to: owner2.name,
                       quantity: '10.0000 TLM',
                       memo: 'testing',
@@ -446,12 +450,11 @@ describe('Msigworlds', () => {
                     {
                       account: shared.eosio_token_contract.name,
                       authorization: [
-                        { actor: owner1.name, permission: 'active' },
-                        { actor: owner2.name, permission: 'active' },
+                        { actor: msigowned.name, permission: 'active' },
                       ],
                       name: 'transfer',
                       data: {
-                        from: owner1.name,
+                        from: msigowned.name,
                         to: owner2.name,
                         quantity: '11.0000 TLM',
                         memo: 'testing',
@@ -470,6 +473,75 @@ describe('Msigworlds', () => {
                 { from: owner1 }
               ),
               'proposal with the same name exists'
+            );
+          });
+        });
+        // A proposal may only act as its own dac's MSIGOWNED account, whatever its approvals could
+        // satisfy. owner1 and owner2 can satisfy their own active permissions, so only the
+        // authoriser rule refuses these.
+        context('with an action authorised by an account other than the dac', async () => {
+          const foreignTransfer = async (
+            authorization: { actor: string; permission: string }[]
+          ) => ({
+            actions: await api.serializeActions([
+              {
+                account: shared.eosio_token_contract.name,
+                authorization,
+                name: 'transfer',
+                data: {
+                  from: owner1.name,
+                  to: owner2.name,
+                  quantity: '10.0000 TLM',
+                  memo: 'testing',
+                },
+              },
+            ]),
+            context_free_actions: [] as any[],
+            delay_sec: '0',
+            expiration: await currentHeadTimeWithAddedSeconds(3600),
+            max_cpu_usage_ms: 0,
+            max_net_usage_words: '0',
+            ref_block_num: 12345,
+            ref_block_prefix: 123,
+            transaction_extensions: [] as any[],
+          });
+          it('should fail with invalid authorizer error', async () => {
+            await assertEOSErrorIncludesMessage(
+              msigworlds.propose(
+                owner1.name,
+                'propforeign',
+                [
+                  { actor: owner1.name, permission: 'active' },
+                  { actor: owner2.name, permission: 'active' },
+                ],
+                dac_id,
+                [],
+                await foreignTransfer([
+                  { actor: owner1.name, permission: 'active' },
+                ]),
+                { from: owner1 }
+              ),
+              'ERR::INVALID_AUTHORIZER'
+            );
+          });
+          it('should fail even alongside the dac account', async () => {
+            await assertEOSErrorIncludesMessage(
+              msigworlds.propose(
+                owner1.name,
+                'propforeign',
+                [
+                  { actor: owner1.name, permission: 'active' },
+                  { actor: owner2.name, permission: 'active' },
+                ],
+                dac_id,
+                [],
+                await foreignTransfer([
+                  { actor: msigowned.name, permission: 'active' },
+                  { actor: owner1.name, permission: 'active' },
+                ]),
+                { from: owner1 }
+              ),
+              'ERR::INVALID_AUTHORIZER'
             );
           });
         });
@@ -870,12 +942,11 @@ describe('Msigworlds', () => {
             {
               account: shared.eosio_token_contract.name,
               authorization: [
-                { actor: owner1.name, permission: 'active' },
-                { actor: owner2.name, permission: 'active' },
+                { actor: msigowned.name, permission: 'active' },
               ],
               name: 'transfer',
               data: {
-                from: owner1.name,
+                from: msigowned.name,
                 to: owner2.name,
                 quantity: '10.0000 TLM',
                 memo: 'testing',
@@ -968,12 +1039,11 @@ describe('Msigworlds', () => {
               {
                 account: shared.eosio_token_contract.name,
                 authorization: [
-                  { actor: owner1.name, permission: 'active' },
-                  { actor: owner2.name, permission: 'active' },
+                  { actor: msigowned.name, permission: 'active' },
                 ],
                 name: 'transfer',
                 data: {
-                  from: owner1.name,
+                  from: msigowned.name,
                   to: owner2.name,
                   quantity: '10.0000 TLM',
                   memo: 'testing',
@@ -1215,6 +1285,88 @@ describe('Msigworlds', () => {
           0
         );
       });
+    });
+  });
+
+  // exec repeats the authoriser rule, so that a proposal written before the rule existed, or before
+  // the dac re-registered its MSIGOWNED account, cannot execute as an account that is no longer
+  // the dac's. Re-registering is the only way to reach exec with such a proposal in a test.
+  context('exec after the dac changes its MSIGOWNED account', async () => {
+    let replacementOwned: Account;
+    before(async () => {
+      replacementOwned = await AccountManager.createAccount('msigownedb');
+      await msigworlds.propose(
+        owner1.name,
+        'proprotate',
+        [
+          { actor: owner1.name, permission: 'active' },
+          { actor: owner2.name, permission: 'active' },
+        ],
+        dac_id,
+        [],
+        {
+          actions: await api.serializeActions([
+            {
+              account: shared.eosio_token_contract.name,
+              authorization: [{ actor: msigowned.name, permission: 'active' }],
+              name: 'transfer',
+              data: {
+                from: msigowned.name,
+                to: owner2.name,
+                quantity: '1.0000 TLM',
+                memo: 'testing',
+              },
+            },
+          ]),
+          context_free_actions: [],
+          delay_sec: '0',
+          expiration: await currentHeadTimeWithAddedSeconds(3600),
+          max_cpu_usage_ms: 0,
+          max_net_usage_words: '0',
+          ref_block_num: 12345,
+          ref_block_prefix: 123,
+          transaction_extensions: [],
+        },
+        { from: owner1 }
+      );
+      for (const owner of [owner1, owner2]) {
+        await msigworlds.approve(
+          'proprotate',
+          { actor: owner.name, permission: 'active' },
+          dac_id,
+          null,
+          { from: owner }
+        );
+      }
+      await shared.dacdirectory_contract.regaccount(
+        dac_id,
+        replacementOwned.name,
+        Account_type.MSIGOWNED,
+        { from: dacOwner }
+      );
+    });
+    it('should refuse to execute as the former account', async () => {
+      await assertEOSErrorIncludesMessage(
+        msigworlds.exec('proprotate', owner1.name, dac_id, { from: owner1 }),
+        'ERR::INVALID_AUTHORIZER'
+      );
+    });
+    it('should execute once the account is the dac account again', async () => {
+      await shared.dacdirectory_contract.regaccount(
+        dac_id,
+        msigowned.name,
+        Account_type.MSIGOWNED,
+        { from: dacOwner }
+      );
+      await msigworlds.exec('proprotate', owner1.name, dac_id, {
+        from: owner1,
+      });
+      const res = await msigworlds.proposalsTable({
+        scope: dac_id,
+        lowerBound: 'proprotate',
+        upperBound: 'proprotate',
+      });
+      expect(res.rows[0].state).to.equal(1);
     });
   });
 
@@ -1485,28 +1637,54 @@ describe('Msigworlds', () => {
           member_dac_ids[0],
           { from: plainMember }
         );
-        // Asserted by state: a rejected union propose surfaces as a mis-decoded eosjs name error
-        // rather than the contract's message. The first test in this context is the positive
-        // control for the same transaction.
-        let rejected = false;
-        try {
-          await msigworlds.propose(
+        // The first test in this context is the positive control for the same transaction.
+        await assertEOSErrorIncludesMessage(
+          msigworlds.propose(
             plainMember.name,
-            'unionprop7',
+            'unionpropc',
             [{ actor: unionOwned.name, permission: 'active' }],
             union_dac_id,
             [],
             await unionTransaction(),
             { from: plainMember }
-          );
-        } catch {
-          rejected = true;
-        }
-        expect(rejected).to.equal(true);
-        const props = await msigworlds.proposalsTable({ scope: union_dac_id });
-        expect(
-          props.rows.some((p: any) => p.proposal_name === 'unionprop7')
-        ).to.equal(false);
+          ),
+          'ERR::MUST_BE_UNION_CUSTODIAN'
+        );
+      });
+      // The union's scope is checked against the union's blocklist only. Were a union proposal
+      // able to act as a member dac's account, that dac's own custodians alone could satisfy it
+      // and so escape the member dac's blocklist. It may act as the union's account only.
+      it("should refuse an action authorised as a member dac's account", async () => {
+        const transaction = await unionTransaction();
+        transaction.actions = await api.serializeActions([
+          {
+            account: shared.eosio_token_contract.name,
+            authorization: [{ actor: daoAuths[0].name, permission: 'active' }],
+            name: 'transfer',
+            data: {
+              from: daoAuths[0].name,
+              to: owner2.name,
+              quantity: '1.0000 TLM',
+              memo: 'member spend via union',
+            },
+          },
+        ]);
+        // The requested custodians satisfy the member dac's 3 of 5, so only the authoriser rule
+        // refuses this.
+        await assertEOSErrorIncludesMessage(
+          msigworlds.propose(
+            unionProposer.name,
+            'unionpropd',
+            daoCustodians[0]
+              .slice(0, MEMBER_THRESHOLD)
+              .map((c) => ({ actor: c.name, permission: 'active' })),
+            union_dac_id,
+            [],
+            transaction,
+            { from: unionProposer }
+          ),
+          'ERR::INVALID_AUTHORIZER'
+        );
       });
     });
 
@@ -1631,30 +1809,20 @@ describe('Msigworlds', () => {
           union_dac_id,
           { from: msigworlds.account }
         );
-        // The refusal is asserted by state: no proposal row is written. lamington mis-decodes the
-        // eosio_assert that a rejected `propose` returns (it tries to read the packed inner
-        // transaction as names), so the thrown message cannot be matched directly - hence the
-        // swallowed error plus the table check. The previous test is the positive control: the
-        // same proposal is created when its own scope does not block the action.
-        let rejected = false;
-        try {
-          await msigworlds.propose(
+        // The previous test is the positive control: the same proposal is created when its own
+        // scope does not block the action.
+        await assertEOSErrorIncludesMessage(
+          msigworlds.propose(
             unionProposer.name,
-            'unionprop6',
+            'unionpropb',
             [{ actor: unionOwned.name, permission: 'active' }],
             union_dac_id,
             [],
             await unionTransaction(),
             { from: unionProposer }
-          );
-        } catch {
-          rejected = true;
-        }
-        expect(rejected).to.equal(true);
-        const props = await msigworlds.proposalsTable({ scope: union_dac_id });
-        expect(
-          props.rows.some((p: any) => p.proposal_name === 'unionprop6')
-        ).to.equal(false);
+          ),
+          'proposal contains some blocked actions.'
+        );
       });
     });
   });
@@ -1870,10 +2038,8 @@ describe('Msigworlds', () => {
         member_dac_id,
         { from: plainMember }
       );
-      // Asserted by state, as for the multi member union: the refusal's message is mis-decoded.
-      let rejected = false;
-      try {
-        await msigworlds.propose(
+      await assertEOSErrorIncludesMessage(
+        msigworlds.propose(
           plainMember.name,
           'soleprop3',
           [{ actor: soleOwned.name, permission: 'active' }],
@@ -1905,15 +2071,9 @@ describe('Msigworlds', () => {
             transaction_extensions: [] as any[],
           },
           { from: plainMember }
-        );
-      } catch {
-        rejected = true;
-      }
-      expect(rejected).to.equal(true);
-      const props = await msigworlds.proposalsTable({ scope: union_dac_id });
-      expect(
-        props.rows.some((p: any) => p.proposal_name === 'soleprop3')
-      ).to.equal(false);
+        ),
+        'ERR::MUST_BE_UNION_CUSTODIAN'
+      );
     });
 
     it('should refuse an approval from a member who is not a custodian', async () => {
