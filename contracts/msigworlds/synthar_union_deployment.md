@@ -9,20 +9,73 @@ is in `msigworlds.cpp` / `msigworlds.hpp` and is covered by the `union dac` cont
 
 ## 0. Status
 
-As of 2026-12-09, on branch `feat/synthar-union-msig` (PR 178). Update as steps land.
+Checked against WAX mainnet on 2026-12-09 (read-only table and account queries), on branch
+`feat/synthar-union-msig` (PR 178). Update as steps land, and re-check on chain before each one.
 
-| Step | State |
-|---|---|
-| 1 — replace `synthar.dac@active` | **done on mainnet.** The 4-of-6 union permission is live. The planet-based authority is gone (see pre-flight check 1). |
-| 2 — deploy the `msigworlds` contract | not started. Deploy the **current** branch binary — it carries the contract changes below. |
-| 3 — block the subverting actions | not started. |
-| 4 — register `synthar` in `index.worlds` | not started. The union is **not usable** until this lands. |
-| `testa` exercise (section 10) | not run. |
+**Steps 3 and 4 landed before step 2, out of the order below.** The union is still inert, so
+nothing is exposed by that: the deployed contract validates a `synthar` proposer against
+`token.worlds` members in scope `synthar`, and that table and `memberterms` are both empty (on
+mainnet only `token.worlds` itself can create member terms). Nothing can be proposed for `synthar`
+until the new contract is deployed.
 
-Because step 1 is done but steps 2–4 are not, `synthar.dac` now carries the union permission while
-the union is still inert: nothing can be proposed for it until it is registered (step 4), and the
-cross-scope `invalidate` protection is absent until the contract is deployed (step 2). Step 1 is
-reversible (section 9) if this intermediate state needs unwinding.
+**Step 2 is next.** The deployed `msig.worlds` binary (code hash
+`9252b11713132c37d4430236f13f418e4f3c98cb9d5ed3d8a934e4890ed2e070`) predates this branch. The
+update applies to every dac on `msig.worlds`, not just the union, and does not depend on the rest
+of this runbook, so it can be deployed on its own.
+
+### Pre-flight (section 3)
+
+- [ ] 1 — no pending proposal relies on the planet-based `synthar.dac@active`. Moot now that step 1
+  has landed; not verified on chain.
+- [ ] 2 — the move to the union DAOs is agreed governance. Off chain; not verifiable here.
+- [x] 3 — all six `*.unn.dac@high` are threshold 3 over 5 seated custodians plus
+  `msig.worlds@active` at weight 3.
+- [x] 4 — `SYNTHAR` is registered to `synthar` (step 4), so it can no longer clash.
+
+### Steps
+
+- [x] **Step 1 — `synthar.dac@active`.** Threshold 4 over the six `*.unn.dac@high` at weight 1,
+  plus `msig.worlds@active` at weight 4. Owner is `federation@devteam`. Matches section 4 exactly.
+- [ ] **Step 2 — deploy `msigworlds`.** Not done: the deployed wasm contains none of the union error
+  strings. Deploy the **current** branch binary and confirm with the `strings` check in section 5.
+- [x] **Step 3, scope 1 — `synthar`.** Blocks `eosio::updateauth`, `eosio::linkauth`,
+  `dao.worlds::votecust`.
+- [x] **Step 3, scope 2 — the six union DAOs.** Each blocks the same three actions. The agreement of
+  those six DAOs that section 6 asks for is off chain and not verified here.
+- [x] **Step 4 — register `synthar`.** In `index.worlds` with owner `synthar.dac`, accounts
+  `MSIGOWNED`=`synthar.dac` only, no `CUSTODIAN`, `dac_state` 0. No proposals in the `synthar`
+  scope yet.
+
+### `testa` exercise (section 10)
+
+- [x] `testa` custodians and `testadacdacc@high` match section 10 (3 of 5 plus `msig.worlds@active`
+  at weight 3).
+- [x] Setup 2 — `landboosting@active` set: threshold 1 over `testadacdacc@high` plus
+  `msig.worlds@active`. Differs from section 10 in two ways: the existing key was **not** kept (the
+  account stays recoverable through its `owner` key), and the member is `@high` rather than
+  `@active`, which is the safer of the two.
+- [ ] Setup 1 — contract deployed (step 2).
+- [ ] Setup 3 — `testaunn` registered. Not in `index.worlds`; its blocklist is empty.
+- [ ] Exercises 1–6. Need step 2 and setup 3.
+
+### Verification (section 8)
+
+- [x] 1 — directory entry exists with no custodian account.
+- [x] 2 — `synthar.dac@active` is as intended.
+- [ ] 3–6 — proposer, approver, threshold and a first dry-run spend. Need step 2.
+
+### Note on signer concentration
+
+The six union DAOs' custodian lists overlap heavily. As of this check, `5thba.wam`,
+`1zcq4.c.wam` and `fgaqa.c.wam` are each custodians of `kavianunn`, `naronunn`, `neriunn` and
+`velesunn`, so those three accounts alone meet 3 of 5 in four DAOs and satisfy the 4 of 6 on
+`synthar.dac`. The permission reads as roughly twelve independent signers; on the current
+elections it is three.
+
+**Accepted (2026-12-09).** This is an election outcome, not a contract issue: the same players
+are expected to serve across the union DAOs, and the union is not meant to require distinct
+signers per DAO. No contract or permission change will be made for it. The overlap changes every
+period.
 
 ### Contract changes made in review of PR 178 (affect the steps below)
 
