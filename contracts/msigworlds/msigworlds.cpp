@@ -128,23 +128,17 @@ void multisig::propose(name proposer, name proposal_name, std::vector<permission
 
 void multisig::approve(
     name proposal_name, permission_level level, name dac_id, const std::optional<eosio::checksum256> proposal_hash) {
-    if (level.permission == "eosio.code"_n) {
-        // The contract's own account is not a valid approver: an approval is a custodian's, and the
-        // contract is not a custodian of any dac.
-        check(level.actor != get_self(), "ERR::INVALID_APPROVER::not a valid approver for this proposal");
-        // A union's approvals come only from custodians of its member dacs. A contract approving as
-        // its own eosio.code is never one, and a contract entry anywhere in the union's permission
-        // tree could otherwise satisfy several member slots with a single approval.
-        check(!union_for_dac(dac_id), "ERR::INVALID_UNION_APPROVER::a contract cannot approve a union proposal");
-        check(get_sender() == level.actor, "wrong contract sent `approve` action for eosio.code permmission");
-    } else {
-        require_auth(level);
-        assertValidCustodian(level.actor, dac_id);
-        // For an ordinary dac the line above already requires a custodian. A union registers no
-        // custodian account, so it would not; the approver must instead be a custodian of one of
-        // the union's member dacs.
-        assertValidUnionCustodian(level.actor, dac_id);
-    }
+    // An approval is a custodian's. No contract may approve as its eosio.code: that path existed
+    // for the referendum contract, which no longer drives msigworlds, and a contract entry in a
+    // dac's permission tree (ref.worlds and prop.worlds sit in every union dao's @active) could
+    // otherwise satisfy a dac's authority, or several union member slots, with no custodian at all.
+    check(level.permission != "eosio.code"_n, "ERR::INVALID_APPROVER::a contract cannot approve a proposal");
+    require_auth(level);
+    assertValidCustodian(level.actor, dac_id);
+    // For an ordinary dac the line above already requires a custodian. A union registers no
+    // custodian account, so it would not; the approver must instead be a custodian of one of the
+    // union's member dacs.
+    assertValidUnionCustodian(level.actor, dac_id);
 
     proposals proptable(get_self(), dac_id.value);
     auto &    prop = proptable.get(proposal_name.value, "proposal not found");
@@ -205,11 +199,7 @@ void multisig::deny(name proposal_name, permission_level level, name dac_id) {
 
 void multisig::_unapprove(
     name proposal_name, permission_level level, name dac_id, bool throw_if_not_previously_approved) {
-    if (level.permission == "eosio.code"_n) {
-        check(get_sender() == level.actor, "wrong contract sent `unapprove` action for eosio.code permmission");
-    } else {
-        require_auth(level);
-    }
+    require_auth(level);
 
     approvals apptable(get_self(), dac_id.value);
     auto      apps_it = apptable.require_find(proposal_name.value, "ERR::NO_APPROVALS_FOUND::No approvals were found.");
