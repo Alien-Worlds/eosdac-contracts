@@ -207,7 +207,6 @@ CONTRACT referendum : public contract {
         indexed_by<"bysym"_n, const_mem_fun<deposit_info, uint128_t, &deposit_info::by_sym>>>;
 
     bool hasAuth(vector<action> acts, name required_auth_account);
-    void proposeMsig(referendum_data ref, name dac_id);
 
   public:
     using contract::contract;

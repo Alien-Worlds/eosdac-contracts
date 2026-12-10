@@ -67,8 +67,13 @@ void referendum::propose(name proposer, name type_name, name voting_type_name, s
     auto next_referendum_id = config.next_referendum_id++;
 
     switch (ref_type) {
-    case referendum_type::TYPE_BINDING:
-    case referendum_type::TYPE_SEMI_BINDING: {
+    case referendum_type::TYPE_SEMI_BINDING:
+        // A semi-binding referendum used to put its actions to msig.worlds as a proposal for the
+        // custodians. The referendum contract no longer drives msig.worlds, so there is nothing
+        // for it to do.
+        check(false, "ERR::TYPE_NOT_SUPPORTED::Semi-binding referenda are no longer supported");
+        break;
+    case referendum_type::TYPE_BINDING: {
         auto dac          = dacdir::dac_for_id(dac_id);
         auto auth_account = dac.account_for_type(dacdir::account_type::MSIGOWNED);
 
@@ -306,7 +311,8 @@ void referendum::exec(uint64_t referendum_id, name dac_id) {
                 // a.send();
             }
         } else if (ref->type == REFERENDUM_SEMI) {
-            proposeMsig(*ref, dac_id);
+            // Only one made before semi-binding was withdrawn can reach here.
+            check(false, "ERR::TYPE_NOT_SUPPORTED::Semi-binding referenda are no longer supported");
         }
     }
     referenda.modify(ref, same_payer, [&](auto &r) {
@@ -432,50 +438,4 @@ bool referendum::hasAuth(vector<action> acts, name required_auth_account) {
         packed_trx.data(), packed_trx.size(), (const char *)0, 0, packed_perms.data(), packed_perms.size());
 
     return (res > 0);
-}
-
-void referendum::proposeMsig(referendum_data ref, name dac_id) {
-    auto dac                = dacdir::dac_for_id(dac_id);
-    auto custodian_contract = dac.account_for_type(dacdir::CUSTODIAN);
-    auto auth_account       = dac.owner;
-
-    transaction trx;
-    trx.actions = ref.acts;
-
-    // Calculate expiry as 30 days
-    uint32_t time_now = current_time_point().sec_since_epoch();
-    trx.expiration    = time_point_sec(time_now + (60 * 60 * 24 * 30));
-
-    // Get required auths
-    candidates_table candidates(custodian_contract, dac_id.value);
-    candperms_table  candperms(custodian_contract, dac_id.value);
-    auto             cand_idx = candidates.get_index<"byvotesrank"_n>();
-    auto             cand_itr = cand_idx.begin();
-
-    uint64_t proposal_id = ref.referendum_id;
-
-    vector<permission_level> reqd_perms;
-
-    const auto globals  = dacglobals{custodian_contract, dac_id};
-    uint8_t    count    = 0;
-    uint8_t    num_reqs = min(255, globals.get_numelected() * 2);
-
-    while (count < num_reqs && cand_itr != cand_idx.end()) {
-        name perm_name   = "active"_n;
-        auto custom_perm = candperms.find(cand_itr->candidate_name.value);
-        if (custom_perm != candperms.end()) {
-            perm_name = custom_perm->permission;
-        }
-        reqd_perms.push_back(permission_level{cand_itr->candidate_name, perm_name});
-        //        print(" Adding ", cand_itr->candidate_name);
-
-        cand_itr++;
-        count++;
-    }
-    const auto metadata = map<string, string>{{"title", fmt("REFERENDUM: %s", ref.title)},
-        {"description", fmt("Automated submission of passing referendum number %s", ref.referendum_id)}};
-
-    action(permission_level{get_self(), "active"_n}, MSIG_CONTRACT, "propose"_n,
-        make_tuple(get_self(), name{proposal_id}, reqd_perms, dac_id, metadata, trx))
-        .send();
 }
