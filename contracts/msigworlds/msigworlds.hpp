@@ -297,13 +297,6 @@ class [[eosio::contract("msigworlds")]] multisig : public eosio::contract {
      * to sign a propose until the thing being proposed has already been approved.
      */
     void assertValidMember(const name proposer, const name dac_id) {
-        const auto dac                 = eosdac::dacdir::dac_for_id(dac_id);
-        const auto referendum_contract = dac.account_for_type_maybe(eosdac::dacdir::REFERENDUM);
-
-        if (referendum_contract && proposer == *referendum_contract) {
-            return;
-        }
-
         const auto union_dac = union_for_dac(dac_id);
         if (union_dac) {
             for (const auto &member_dac_id : union_dac->member_dac_ids) {
@@ -418,18 +411,11 @@ class [[eosio::contract("msigworlds")]] multisig : public eosio::contract {
         const auto dac                = eosdac::dacdir::dac_for_id(dac_id);
         const auto custodian_contract = dac.account_for_type_maybe(eosdac::dacdir::CUSTODIAN);
 
+        // No exemption for the dac's referendum contract: it no longer proposes or approves here.
         if (custodian_contract) {
-            const auto custodians          = eosdac::custodians_table{*custodian_contract, dac_id.value};
-            const auto is_custodian        = custodians.find(proposer.value) != custodians.end();
-            const auto referendum_contract = dac.account_for_type_maybe(eosdac::dacdir::REFERENDUM);
-
-            if (referendum_contract) {
-                if (proposer != *referendum_contract) {
-                    check(is_custodian, "ERR::MUST_BE_CUSTODIAN:: %s must be active custodian.", proposer);
-                }
-            } else {
-                check(is_custodian, "ERR::MUST_BE_CUSTODIAN:: %s must be active custodian.", proposer);
-            }
+            const auto custodians   = eosdac::custodians_table{*custodian_contract, dac_id.value};
+            const auto is_custodian = custodians.find(proposer.value) != custodians.end();
+            check(is_custodian, "ERR::MUST_BE_CUSTODIAN:: %s must be active custodian.", proposer);
         }
     }
 };

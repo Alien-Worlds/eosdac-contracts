@@ -128,6 +128,46 @@ describe('Msigworlds', () => {
     });
 
     context('with correct auth', async () => {
+      // The dac's referendum contract used to be exempt from the member and custodian checks so
+      // that it could propose. It no longer drives msigworlds and has no exemption.
+      context('from the dac referendum contract', async () => {
+        it('should fail with member not found error', async () => {
+          await assertEOSErrorIncludesMessage(
+            msigworlds.propose(
+              shared.referendum_contract.account.name,
+              'propref',
+              [{ actor: msigowned.name, permission: 'active' }],
+              dac_id,
+              [],
+              {
+                actions: await api.serializeActions([
+                  {
+                    account: shared.eosio_token_contract.name,
+                    authorization: [{ actor: msigowned.name, permission: 'active' }],
+                    name: 'transfer',
+                    data: {
+                      from: msigowned.name,
+                      to: owner2.name,
+                      quantity: '1.0000 TLM',
+                      memo: 'testing',
+                    },
+                  },
+                ]),
+                context_free_actions: [],
+                delay_sec: '0',
+                expiration: await currentHeadTimeWithAddedSeconds(3600),
+                max_cpu_usage_ms: 0,
+                max_net_usage_words: '0',
+                ref_block_num: 12345,
+                ref_block_prefix: 123,
+                transaction_extensions: [],
+              },
+              { from: shared.referendum_contract.account }
+            ),
+            'ERR::GENERAL_REG_MEMBER_NOT_FOUND'
+          );
+        });
+      });
       context('from unregistered member', async () => {
         it('should fail with member not found error', async () => {
           await assertEOSErrorIncludesMessage(
@@ -581,6 +621,22 @@ describe('Msigworlds', () => {
       });
     });
     context('with existing proposal', async () => {
+      // No contract may approve as its eosio.code. This path existed for the referendum contract,
+      // which no longer drives msigworlds.
+      context('as a contract eosio.code', async () => {
+        it('should fail with invalid approver error', async () => {
+          await assertEOSErrorIncludesMessage(
+            msigworlds.approve(
+              'prop1',
+              { actor: owner3.name, permission: 'eosio.code' },
+              dac_id,
+              null,
+              { from: owner3 }
+            ),
+            'ERR::INVALID_APPROVER'
+          );
+        });
+      });
       context('for unrequested auth', async () => {
         context('but without being a custodian', async () => {
           it('should fail with PROPOSER_NOT_CUSTODIAN error', async () => {
@@ -2098,8 +2154,8 @@ describe('Msigworlds', () => {
       );
     });
 
-    // A contract can approve an ordinary dac's proposal as its own eosio.code, but never a union's:
-    // a union's approvals come only from custodians of its member dacs.
+    // No contract may approve as its eosio.code, for a union as for any dac: a union's approvals
+    // come only from custodians of its member dacs.
     it('should refuse an eosio.code approval', async () => {
       await assertEOSErrorIncludesMessage(
         msigworlds.approve(
@@ -2109,7 +2165,7 @@ describe('Msigworlds', () => {
           null,
           { from: owner3 }
         ),
-        'ERR::INVALID_UNION_APPROVER'
+        'ERR::INVALID_APPROVER'
       );
     });
 
