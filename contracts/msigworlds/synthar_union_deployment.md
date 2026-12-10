@@ -64,6 +64,27 @@ of this runbook, so it can be deployed on its own.
 - [x] 2 — `synthar.dac@active` is as intended.
 - [ ] 3–6 — proposer, approver, threshold and a first dry-run spend. Need step 2.
 
+### Follow-up — remove the `ref.worlds` permissions
+
+- [ ] **Remove `ref.worlds@eosio.code` from each DAO's `@active`** once `msig.worlds` and
+  `ref.worlds` are deployed from this branch. The entry existed so the referendum contract could act
+  for the DAO through msigworlds (semi-binding referenda, and `eosio.code` approvals). Both are gone,
+  so it grants nothing that is used and can be
+  removed.
+  - Known to be present in all six `*.unn.dac@active` (threshold 1 over
+    `{<x>.unn.dac@high, prop.worlds@eosio.code, ref.worlds@eosio.code}`). Check the planet DACs'
+    `@active` and the treasury and other directory accounts too, rather than assuming only these six.
+  - `dao.worlds` rebuilds only `@high`, `@med`, `@low` and `@one`
+    (`daccustodian::add_auth_to_account`), never `@active`, so a removal sticks and nothing re-adds it.
+  - Each is an `updateauth` on the DAO's own account. **It cannot go through `msig.worlds`:** step 3
+    blocks `eosio::updateauth` in all six union DAO scopes (and the planet DACs block it too), so
+    their custodians cannot propose it there. It needs the account's `owner` authority, or a
+    `eosio.msig` proposal against `@active`. For the union DAOs that is their governance, not
+    ours — agree it with them.
+  - Rebuild the authority without the entry; keep `<x>.unn.dac@high` and keep accounts sorted.
+  - Not in scope here: `prop.worlds@eosio.code`, which sits beside it. Confirm what `dacproposals`
+    still needs before touching it.
+
 ### Note on signer concentration
 
 The six union DAOs' custodian lists overlap heavily. As of this check, `5thba.wam`,
@@ -79,22 +100,27 @@ period.
 
 ### Contract changes made in review of PR 178 (affect the steps below)
 
-Five contract changes landed after the first draft of this runbook. They alter what the steps
+These contract changes landed after the first draft of this runbook. They alter what the steps
 guarantee:
 
-- **`msigworlds` rejects its own `eosio.code` as an approver** (`ERR::INVALID_APPROVER`). A proposal
-  can no longer dispatch an inline `approve` as `msig.worlds@eosio.code` to authorise another
-  proposal with no custodian. Narrows, but does not remove, the reason to use `@high` in step 1 —
-  see that step.
+- **`msigworlds` accepts no `eosio.code` approval from any contract, for any DAO**
+  (`ERR::INVALID_APPROVER`). Its own `eosio.code`, `ref.worlds`, `prop.worlds` — none can record an
+  approval, whether sent directly or as an inline action from an executing proposal. Every approval
+  must be a custodian signing with `require_auth`. This replaces two earlier, narrower rules (the
+  contract's own `eosio.code`, and any `eosio.code` on a union proposal).
+- **`ref.worlds` is detached from `msig.worlds`.** The referendum contract no longer proposes into
+  msigworlds: semi-binding referenda are refused (`ERR::TYPE_NOT_SUPPORTED`) and `proposeMsig` is
+  gone. On the msigworlds side the DAO's `REFERENDUM` account has lost its exemptions from the
+  member and custodian checks on `propose` and `approve`. Never used on chain. **This is a
+  `ref.worlds` deploy as well as a `msig.worlds` one** — deploy `ref.worlds` alongside, or a
+  passing semi-binding referendum's `exec` would fail when its inline `propose` is refused.
 - **A union proposer and approver must be a custodian of one of the union's member dacs**
   (`assertValidUnionCustodian`, `ERR::MUST_BE_UNION_CUSTODIAN`), the same rule as an ordinary dac,
   where only custodians may propose or approve. Previously any account could record an approval on
   a union proposal, and any registered member of a member dac could propose. The missing
   `CUSTODIAN` account in step 4 is still required, but it no longer means "anyone may approve".
-- **A union proposal accepts no `eosio.code` approval at all** (`ERR::INVALID_UNION_APPROVER`). No
-  contract, `ref.worlds` and `prop.worlds` included, can record an approval on a union proposal.
-  Keep the `@high` choice in step 1 regardless, and never rebuild `synthar.dac@active` over the
-  members' `@active`.
+- Keep the `@high` choice in step 1 regardless — it does not depend on the
+  contract version deployed — and never rebuild `synthar.dac@active` over the members' `@active`.
 - **Blocked actions are checked against the proposal's own scope only** — member dacs' blocklists
   are **no longer consulted** for a union proposal. This makes step 3 scope 1 (blocking on
   `synthar` itself) the *sole* protection, not a redundant one, and removes the automatic coverage
@@ -350,7 +376,7 @@ Verify the deployed binary really contains the change rather than trusting the b
 toolchain has been observed serving a stale wasm after header-only edits:
 
 ```bash
-strings artifacts/compiled_contracts/msigworlds/msigworlds.wasm | grep INVALID_UNION_APPROVER
+strings artifacts/compiled_contracts/msigworlds/msigworlds.wasm | grep INVALID_AUTHORIZER
 ```
 
 `UNION_DACS` must read exactly:
@@ -552,7 +578,7 @@ Run these in order; each should give the stated result before moving on.
 
 4. **Only a member-dac custodian can approve.** An `approve` from an account that is not a custodian
    of any of the six member dacs gets `ERR::MUST_BE_UNION_CUSTODIAN`, and an `eosio.code` approval
-   from any contract gets `ERR::INVALID_UNION_APPROVER`.
+   from any contract gets `ERR::INVALID_APPROVER`.
 
 5. **Threshold behaves.** With three member DAOs fully approved:
    ```bash
