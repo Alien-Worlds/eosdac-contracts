@@ -232,6 +232,8 @@ describe('Referendum', () => {
       );
     });
   });
+  // Semi-binding referenda put their actions to msig.worlds as a custodian proposal. The referendum
+  // contract no longer drives msig.worlds, so the type is refused.
   context('semibinding proposal', async () => {
     context('propose', async () => {
       it('without auth, should fail', async () => {
@@ -271,19 +273,53 @@ describe('Referendum', () => {
             { from: user1 }
           );
         });
-        it('without deposit, should fail', async () => {
-          await assertEOSErrorIncludesMessage(
-            referendum.propose(
+        context('when deposited enough money', async () => {
+          before(async () => {
+            // Leaves 2.0000 REF liquid for the binding context's deposit below.
+            await shared.dac_token_contract.transfer(
               user1.name,
-              vote_type.TYPE_SEMI_BINDING,
-              count_type.COUNT_TOKEN,
-              'title',
-              'content',
-              dacId,
-              serialized_actions,
+              referendum.account.name,
+              '98.0000 REF',
+              'fee deposit',
               { from: user1 }
-            ),
-            'ERR::FEE_REQUIRED'
+            );
+          });
+          it('should be refused as no longer supported', async () => {
+            await assertEOSErrorIncludesMessage(
+              referendum.propose(
+                user1.name,
+                vote_type.TYPE_SEMI_BINDING,
+                count_type.COUNT_TOKEN,
+                'title',
+                'content',
+                dacId,
+                serialized_actions,
+                { from: user1 }
+              ),
+              'ERR::TYPE_NOT_SUPPORTED'
+            );
+          });
+          it('should not have charged a fee', async () => {
+            await assertRowCount(
+              shared.dac_token_contract.accountsTable({
+                scope: shared.treasury_account.name,
+              }),
+              0
+            );
+          });
+        });
+      });
+    });
+  });
+  context('binding proposal', async () => {
+    context('propose', async () => {
+      context('with registered member', async () => {
+        before(async () => {
+          await shared.dac_token_contract.memberreg(
+            user1.name,
+            shared.configured_dac_memberterms,
+            dacId,
+            { from: user1 }
           );
         });
         context('when deposited enough money', async () => {
@@ -291,7 +327,7 @@ describe('Referendum', () => {
             await shared.dac_token_contract.transfer(
               user1.name,
               referendum.account.name,
-              '100.0000 REF',
+              '2.0000 REF',
               'fee deposit',
               { from: user1 }
             );
@@ -300,7 +336,7 @@ describe('Referendum', () => {
             await assertEOSErrorIncludesMessage(
               referendum.propose(
                 user1.name,
-                vote_type.TYPE_SEMI_BINDING,
+                vote_type.TYPE_BINDING,
                 count_type.COUNT_TOKEN,
                 'title',
                 'content',
@@ -314,7 +350,7 @@ describe('Referendum', () => {
           it('should work', async () => {
             await referendum.propose(
               user1.name,
-              vote_type.TYPE_SEMI_BINDING,
+              vote_type.TYPE_BINDING,
               count_type.COUNT_TOKEN,
               'title',
               'content',
@@ -342,160 +378,13 @@ describe('Referendum', () => {
       });
     });
     context('exec', async () => {
-      it('should have referendum in the table before execution', async () => {
-        await assertRowCount(
-          shared.referendum_contract.referendumsTable({ scope: dacId }),
-          1
-        );
-      });
       it('should work', async () => {
         await referendum.exec('1', dacId);
       });
-      it('Should not erase the referendum after execution', async () => {
-        await assertRowCount(
-          shared.referendum_contract.referendumsTable({ scope: dacId }),
-          1
-        );
-      });
-      it('should create the proposal', async () => {
+      it('should not create an msig proposal', async () => {
         await assertRowCount(
           shared.msigworlds_contract.proposalsTable({ scope: dacId }),
-          1
-        );
-      });
-    });
-    context('msig exec', async () => {
-      context('high with only 3 approvals', async () => {
-        before(async () => {
-          await shared.msigworlds_contract.approve(
-            '............1',
-            { actor: candidates[0].name, permission: 'active' },
-            dacId,
-            null,
-            { from: candidates[0] }
-          );
-
-          await shared.msigworlds_contract.approve(
-            '............1',
-            { actor: candidates[1].name, permission: 'active' },
-            dacId,
-            null,
-            { from: candidates[1] }
-          );
-
-          await shared.msigworlds_contract.approve(
-            '............1',
-            { actor: candidates[2].name, permission: 'active' },
-            dacId,
-            null,
-            { from: candidates[2] }
-          );
-        });
-
-        it('should fail', async () => {
-          await assertEOSErrorIncludesMessage(
-            shared.msigworlds_contract.exec(
-              '............1',
-              candidates[0].name,
-              dacId,
-              {
-                from: candidates[0],
-              }
-            ),
-            'msigworlds::exec transaction authorization failed'
-          );
-        });
-      });
-      context('high with 4 approvals', async () => {
-        before(async () => {
-          await shared.msigworlds_contract.approve(
-            '............1',
-            { actor: candidates[3].name, permission: 'active' },
-            dacId,
-            null,
-            { from: candidates[3] }
-          );
-        });
-        it('should work', async () => {
-          await shared.msigworlds_contract.exec(
-            '............1',
-            candidates[0].name,
-            dacId,
-            {
-              from: candidates[0],
-            }
-          );
-        });
-        it('should have transferred the token', async () => {
-          await assertBalanceEqual(
-            shared.dac_token_contract.accountsTable({
-              scope: user1.name,
-            }),
-            '1010.1234 REF'
-          );
-        });
-      });
-    });
-  });
-  context('binding proposal', async () => {
-    context('propose', async () => {
-      context('with registered member', async () => {
-        before(async () => {
-          await shared.dac_token_contract.memberreg(
-            user1.name,
-            shared.configured_dac_memberterms,
-            dacId,
-            { from: user1 }
-          );
-        });
-        context('when deposited enough money', async () => {
-          before(async () => {
-            await shared.dac_token_contract.transfer(
-              user1.name,
-              referendum.account.name,
-              '2.0000 REF',
-              'fee deposit',
-              { from: user1 }
-            );
-          });
-          it('should work', async () => {
-            await referendum.propose(
-              user1.name,
-              vote_type.TYPE_BINDING,
-              count_type.COUNT_TOKEN,
-              'title',
-              'content',
-              dacId,
-              serialized_actions,
-              { from: user1 }
-            );
-          });
-          it('should have transferred the fee to treasury', async () => {
-            await assertBalanceEqual(
-              shared.dac_token_contract.accountsTable({
-                scope: shared.treasury_account.name,
-              }),
-              '2.0000 REF'
-            );
-          });
-        });
-      });
-    });
-    context('vote', async () => {
-      it('should work', async () => {
-        await referendum.vote(user1.name, 2, voting_type.VOTE_PROP_YES, dacId, {
-          from: user1,
-        });
-      });
-    });
-    context('exec', async () => {
-      it('should work', async () => {
-        await referendum.exec('2', dacId);
-      });
-      it('should create the proposal', async () => {
-        await assertRowCount(
-          shared.msigworlds_contract.proposalsTable({ scope: dacId }),
-          1
+          0
         );
       });
     });
